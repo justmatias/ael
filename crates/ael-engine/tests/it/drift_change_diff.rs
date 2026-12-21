@@ -2597,12 +2597,10 @@ fn diff_classifies_a_python_signature_change(
     let finding = only_owned(&unpinned.drift_findings, Rule::DriftSignatureChanged);
     assert_eq!(finding.severity, Severity::Error);
     let explanation = finding.message.lines().nth(1).expect("class line");
-    let label = match class {
-        CompatClass::Compatible => "compatible:",
-        CompatClass::Review => "needs review:",
-        CompatClass::Breaking => "breaking:",
-    };
-    assert!(explanation.trim_start().starts_with(label), "{finding:?}");
+    assert!(
+        explanation.trim_start().starts_with(&format!("{class}:")),
+        "{finding:?}"
+    );
 
     // Repinned: the review item carries the typed class and at least one reason.
     fixture.pin();
@@ -2654,16 +2652,13 @@ fn signature_drift_message(fixture: &mut DriftFixture) -> String {
 }
 
 fn pinned_signature_texts(fixture: &DriftFixture) -> Vec<Option<String>> {
-    let pins: Value =
+    let pins: ael_model::Pinfile =
         serde_json::from_str(&fs::read_to_string(fixture.repo.path(PINS_REL_PATH)).unwrap())
             .unwrap();
-    pins["entities"]
-        .as_object()
-        .unwrap()
+    pins.entities
         .values()
-        .filter_map(|entity| entity["signatures"].as_object())
-        .flatten()
-        .map(|(_, signature)| signature["signature_text"].as_str().map(str::to_owned))
+        .flat_map(|entity| entity.signatures.values())
+        .map(|signature| signature.signature_text.clone())
         .collect()
 }
 
@@ -2698,10 +2693,11 @@ fn check_explains_a_python_signature_change_from_the_pin() {
 fn pins_without_signature_text_still_verify_and_stay_unexplained() {
     let mut fixture = python_signature_fixture("load", LOAD_BEFORE);
     let pins_path = fixture.repo.path(PINS_REL_PATH);
-    let mut pins: Value = serde_json::from_str(&fs::read_to_string(&pins_path).unwrap()).unwrap();
-    for entity in pins["entities"].as_object_mut().unwrap().values_mut() {
-        for signature in entity["signatures"].as_object_mut().unwrap().values_mut() {
-            signature.as_object_mut().unwrap().remove("signature_text");
+    let mut pins: ael_model::Pinfile =
+        serde_json::from_str(&fs::read_to_string(&pins_path).unwrap()).unwrap();
+    for entity in pins.entities.values_mut() {
+        for signature in entity.signatures.values_mut() {
+            signature.signature_text = None;
         }
     }
     fs::write(&pins_path, serde_json::to_string_pretty(&pins).unwrap()).unwrap();
