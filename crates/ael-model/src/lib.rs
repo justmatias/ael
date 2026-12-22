@@ -54,4 +54,4 @@ pub use views::{
     ProvenanceCommit, ProvenanceEvent, RenderedContext, ResolvedAnchor, ScopeLevel, ScopedRuleDto,
     ShowEntityDetail, SymbolOwnerDto, UnresolvedAnchor,
 };
-pub use workspace::{Change, IndexSettings, Waiver, WaiverRule, Workspace};
+pub use workspace::{Change, IndexSettings, SignaturePolicy, Waiver, WaiverRule, Workspace};

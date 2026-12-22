@@ -3,11 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use ael_ast::signature_compat::SignatureCompat;
+use ael_ast::signature_compat::{Compatibility, SignatureCompat};
 use ael_ast::{IgnoreFilter, LabelSpan, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedSignature, Rule,
-    Severity, SourceLoc,
+    Severity, SignaturePolicy, SourceLoc,
 };
 use anyhow::{Context, Result};
 
@@ -441,6 +441,19 @@ impl<'a> BoundWorkspace<'a> {
     }
 }
 
+pub(crate) fn signature_drift_severity(
+    policy: SignaturePolicy,
+    compat: Option<&SignatureCompat>,
+) -> Severity {
+    if policy == SignaturePolicy::Compatible
+        && compat.is_some_and(|c| c.class == Compatibility::Compatible)
+    {
+        Severity::Warning
+    } else {
+        Severity::Error
+    }
+}
+
 impl<'a> SignatureChange<'a> {
     pub(super) fn new(
         span: &'a SymbolSpan,
@@ -472,7 +485,7 @@ impl<'a> SignatureChange<'a> {
             && *saved == pin_signature(span, pin.scheme).1
     }
 
-    fn diagnostic(&self, base: &GitRev) -> Diagnostic {
+    fn diagnostic(&self, base: &GitRev, policy: SignaturePolicy) -> Diagnostic {
         let Self {
             file,
             span,
@@ -483,7 +496,8 @@ impl<'a> SignatureChange<'a> {
         let classification = compat
             .as_ref()
             .map_or_else(String::new, |c| format!("\n    {c}"));
-        Diagnostic::new(
+        Diagnostic::with_severity(
+            signature_drift_severity(policy, compat.as_ref()),
             Rule::DriftSignatureChanged,
             format!(
                 "signature of concretely anchored symbol `{canonical}` changed vs {} in `{file}` ({owner}){classification}",
@@ -533,13 +547,14 @@ impl<'a> SemanticChanges<'a> {
         &self,
         base: &GitRev,
         pin: Option<&Pinfile>,
+        policy: SignaturePolicy,
         diagnostics: &mut Vec<Diagnostic>,
         groups: &mut super::pin::SignatureGroups,
     ) {
         for change in &self.0 {
             match change {
                 SemanticChange::Signature(s) if pin.and_then(|pin| s.saved(pin)).is_none() => {
-                    groups.record((s.diagnostic(base), s.canonical.clone()), diagnostics)
+                    groups.record((s.diagnostic(base, policy), s.canonical.clone()), diagnostics)
                 }
                 // Missing anchors are reported by binding verification during check.
                 SemanticChange::Label(l) if !matches!(l.kind, LabelChangeKind::Removed) => {
@@ -555,6 +570,7 @@ impl<'a> SemanticChanges<'a> {
         base: &GitRev,
         graph: &Graph,
         head_pin: Option<&Pinfile>,
+        policy: SignaturePolicy,
         result: &mut DiffDriftResult,
     ) {
         let findings = &mut result.findings;
@@ -583,7 +599,7 @@ impl<'a> SemanticChanges<'a> {
                 SemanticChange::Signature(s) => result
                     .groups
                     .signatures
-                    .record((s.diagnostic(base), s.canonical.clone()), findings),
+                    .record((s.diagnostic(base, policy), s.canonical.clone()), findings),
                 SemanticChange::Label(l) => findings.push(l.diagnostic(base)),
                 SemanticChange::UnavailableProbe(path) => findings.push(unavailable_probe(path)),
                 SemanticChange::Dependency(dep) => {

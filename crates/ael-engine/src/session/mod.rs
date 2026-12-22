@@ -467,6 +467,7 @@ impl Engine {
                 &base,
                 &config.exclude,
                 pins,
+                ws.settings.signature_policy,
                 resolved_verifiers == total_verifiers,
                 Some(clean_sources),
             );
@@ -881,6 +882,7 @@ impl Engine {
             pins,
             trusted_index,
         )
+        .with_signature_policy(ws_b.settings.signature_policy)
         .diff_revisions_detailed(&ws_a.graph, &head_config.exclude, &pinned_head)
         .map_err(EngineError::Git)?
         .finish(&before_bound, &after_bound, &head_config)?;
@@ -1273,7 +1275,9 @@ impl Engine {
             let existing = prior.ok_or_else(|| {
                 EngineError::InvalidInput("cannot migrate missing `.ael/ael.pins`".into())
             })?;
-            let diagnostics = bound.verify_pins(existing).diagnostics;
+            let diagnostics = bound
+                .verify_pins(existing, ael_model::SignaturePolicy::Exact)
+                .diagnostics;
             if !diagnostics.is_empty() {
                 return Err(stale_pins(diagnostics.into_iter().map(|d| d.message)));
             }

@@ -289,6 +289,7 @@ pub(super) fn pin_targets(
 
 struct PinVerifier<'a> {
     scheme: u32,
+    policy: ael_model::SignaturePolicy,
     changed: Vec<(&'a SymbolSpan, bool, Diagnostic)>,
     bound: &'a BoundWorkspace<'a>,
     coverage: PinnedCoverage,
@@ -304,10 +305,11 @@ struct PinVerifier<'a> {
 }
 
 impl<'a> PinVerifier<'a> {
-    fn new(bound: &'a BoundWorkspace<'a>, scheme: u32) -> Self {
+    fn new(bound: &'a BoundWorkspace<'a>, scheme: u32, policy: ael_model::SignaturePolicy) -> Self {
         Self {
             bound,
             scheme,
+            policy,
             changed: Vec::new(),
             coverage: PinnedCoverage::default(),
             diagnostics: Vec::new(),
@@ -553,12 +555,15 @@ impl<'a> PinVerifier<'a> {
                 && span.signature_mode() == Some(SignatureMode::Contract)
                 && pinned.header_hash.is_some()
                 && pinned.header_hash == span.signature_hash_for_scheme(ael_ast::PinScheme::Legacy);
-            let classification = pinned
+            let compat = pinned
                 .signature_text
                 .as_deref()
-                .and_then(|text| self.bound.index().classify_signature_from(text, span))
+                .and_then(|text| self.bound.index().classify_signature_from(text, span));
+            let classification = compat
+                .as_ref()
                 .map_or_else(String::new, |compat| format!("\n    {compat}"));
-            let diagnostic = Diagnostic::new(
+            let diagnostic = Diagnostic::with_severity(
+                super::pipeline::signature_drift_severity(self.policy, compat.as_ref()),
                 Rule::DriftSignatureChanged,
                 format!(
                     "signature of anchored symbol `{sym}` for {entity_key} changed since `{PINS_REL_PATH}` in `{}`{classification}",
@@ -915,8 +920,12 @@ impl BoundWorkspace<'_> {
     /// - Bound signature, verifier, or label absent from the pin file, a `code` symbol that moved
     ///   files with an unchanged signature, or a pin entry the spec no longer binds →
     ///   [`Rule::PinNeedsUpdate`] (warning; fails `--strict`).
-    pub(crate) fn verify_pins(&self, pin: &Pinfile) -> PinVerifyOutcome {
-        PinVerifier::new(self, pin.scheme).verify_all(pin)
+    pub(crate) fn verify_pins(
+        &self,
+        pin: &Pinfile,
+        policy: ael_model::SignaturePolicy,
+    ) -> PinVerifyOutcome {
+        PinVerifier::new(self, pin.scheme, policy).verify_all(pin)
     }
 
     pub(crate) fn anchor_governing_decisions(&self, entity: &EntityKey) -> Vec<GoverningDecision> {
@@ -977,14 +986,15 @@ impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proof.txt")] }
         );
         repo.write("proof.txt", "changed");
         assert_eq!(bound.compute_pins(), pin);
-        assert!(bound.verify_pins(&pin).diagnostics.is_empty());
+        let exact = ael_model::SignaturePolicy::Exact;
+        assert!(bound.verify_pins(&pin, exact).diagnostics.is_empty());
         let next = BoundWorkspace::new(repo.root(), &graph, &index);
-        assert!(!next.verify_pins(&pin).diagnostics.is_empty());
+        assert!(!next.verify_pins(&pin, exact).diagnostics.is_empty());
         repo.remove("proof.txt");
         assert_eq!(next.verifier_counts(), (1, 1));
         let missing = BoundWorkspace::new(repo.root(), &graph, &index);
         assert_eq!(missing.verifier_counts(), (0, 1));
-        assert!(missing.verify_pins(&pin).diagnostics.is_empty());
+        assert!(missing.verify_pins(&pin, exact).diagnostics.is_empty());
         assert!(
             missing
                 .verify_anchors()
