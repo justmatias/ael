@@ -88,7 +88,6 @@ pub struct CodeDriftComparer<'a> {
     pub(crate) base: &'a GitRev,
     pub(crate) mode: DriftMode<'a>,
     pub(crate) after: &'a BoundWorkspace<'a>,
-    pub(crate) signature_policy: ael_model::SignaturePolicy,
 }
 
 impl<'a> CodeDriftComparer<'a> {
@@ -108,7 +107,6 @@ impl<'a> CodeDriftComparer<'a> {
                 pinned_coverage,
             },
             after,
-            signature_policy: ael_model::SignaturePolicy::Exact,
         }
     }
 
@@ -131,16 +129,7 @@ impl<'a> CodeDriftComparer<'a> {
                 trusted_index,
             },
             after: after_bound,
-            signature_policy: ael_model::SignaturePolicy::Exact,
         }
-    }
-
-    pub(crate) const fn with_signature_policy(
-        mut self,
-        signature_policy: ael_model::SignaturePolicy,
-    ) -> Self {
-        self.signature_policy = signature_policy;
-        self
     }
 
     pub(crate) const fn before_index(&self) -> &'a SymbolIndex {
@@ -167,13 +156,15 @@ impl<'a> CodeDriftComparer<'a> {
             unreachable!("workspace drift requires pin coverage")
         };
         let evidence = ChangeEvidence::for_workspace(self.base, before, self.after, changed_files);
-        evidence.semantic_changes(&pinned_coverage.labels).apply_check_policy(
-            evidence.base,
-            pin,
-            self.signature_policy,
-            diagnostics,
-            groups,
-        );
+        evidence
+            .semantic_changes(&pinned_coverage.labels)
+            .apply_check_policy(
+                evidence.base,
+                pin,
+                self.after.signature_policy(),
+                diagnostics,
+                groups,
+            );
     }
 
     fn has_potential_base_drift(&self, ignore: &IgnoreFilter, pin: Option<&Pinfile>) -> bool {
@@ -674,14 +665,7 @@ impl BoundWorkspace<'_> {
     #[must_use]
     pub fn verify_code(&self, base: &DriftBase<'_>, ignore: &IgnoreFilter) -> Vec<Diagnostic> {
         let pins = self.spec_dir().map_or(Ok(None), |dir| dir.read_pins());
-        let mut outcome = self.verify_code_detailed(
-            base,
-            ignore,
-            pins,
-            ael_model::SignaturePolicy::Exact,
-            false,
-            None,
-        );
+        let mut outcome = self.verify_code_detailed(base, ignore, pins, false, None);
         outcome.groups.dedup(&mut outcome.diagnostics);
         outcome
             .forbidden_imports
@@ -698,7 +682,6 @@ impl BoundWorkspace<'_> {
         base: &DriftBase<'_>,
         ignore: &IgnoreFilter,
         pins: Result<Option<Pinfile>>,
-        signature_policy: ael_model::SignaturePolicy,
         checks_resolve: bool,
         mut clean: Option<&mut CleanSources>,
     ) -> CodeVerifyOutcome {
@@ -714,7 +697,7 @@ impl BoundWorkspace<'_> {
             self.verify_anchors_expecting_source(expect_source)
         };
         let (pinned_coverage, mut groups) = if let Some(pin) = loaded_pin {
-            let outcome = self.verify_pins(pin, signature_policy);
+            let outcome = self.verify_pins(pin);
             diagnostics.extend(outcome.diagnostics);
             (outcome.coverage, outcome.groups)
         } else {
@@ -765,7 +748,6 @@ impl BoundWorkspace<'_> {
                     base,
                     ignore,
                     loaded_pin,
-                    signature_policy,
                     (&pinned_coverage, &mut groups),
                     clean,
                     &mut diagnostics,
@@ -794,10 +776,7 @@ impl BoundWorkspace<'_> {
     /// One `pin/needs-update` warning when `.ael/ael.pins` is missing but the spec binds
     /// signatures, verifiers, or labels that it would record.
     fn missing_pin_diagnostic(&self) -> Option<Diagnostic> {
-        let unpinned = self
-            .verify_pins(&Pinfile::new(), ael_model::SignaturePolicy::Exact)
-            .diagnostics
-            .len();
+        let unpinned = self.verify_pins(&Pinfile::new()).diagnostics.len();
         (unpinned > 0).then(|| {
             Diagnostic::new(
                 Rule::PinNeedsUpdate,
@@ -1244,7 +1223,6 @@ impl BoundWorkspace<'_> {
         base: &DriftBase<'_>,
         ignore: &IgnoreFilter,
         pin: Option<&Pinfile>,
-        signature_policy: ael_model::SignaturePolicy,
         (pinned_coverage, groups): (&PinnedCoverage, &mut SignatureGroups),
         clean: Option<&mut CleanSources>,
         diagnostics: &mut Vec<Diagnostic>,
@@ -1272,8 +1250,7 @@ impl BoundWorkspace<'_> {
             before,
             self,
             pinned_coverage,
-        )
-        .with_signature_policy(signature_policy);
+        );
         // A worktree status can only select which source files to compare. When the complete
         // set of relevant anchor files cannot produce drift, no subset from Git can produce it.
         if base.cached_index.is_some() {

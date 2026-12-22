@@ -441,16 +441,17 @@ impl<'a> BoundWorkspace<'a> {
     }
 }
 
-pub(crate) fn signature_drift_severity(
+pub(crate) const fn signature_drift_severity(
     policy: SignaturePolicy,
     compat: Option<&SignatureCompat>,
 ) -> Severity {
-    if policy == SignaturePolicy::Compatible
-        && compat.is_some_and(|c| c.class == Compatibility::Compatible)
-    {
-        Severity::Warning
-    } else {
-        Severity::Error
+    match (policy, compat) {
+        (SignaturePolicy::Compatible, Some(compat))
+            if matches!(compat.class, Compatibility::Compatible) =>
+        {
+            Severity::Warning
+        }
+        _ => Severity::Error,
     }
 }
 
@@ -554,7 +555,10 @@ impl<'a> SemanticChanges<'a> {
         for change in &self.0 {
             match change {
                 SemanticChange::Signature(s) if pin.and_then(|pin| s.saved(pin)).is_none() => {
-                    groups.record((s.diagnostic(base, policy), s.canonical.clone()), diagnostics)
+                    groups.record(
+                        (s.diagnostic(base, policy), s.canonical.clone()),
+                        diagnostics,
+                    )
                 }
                 // Missing anchors are reported by binding verification during check.
                 SemanticChange::Label(l) if !matches!(l.kind, LabelChangeKind::Removed) => {

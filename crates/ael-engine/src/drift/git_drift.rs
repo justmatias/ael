@@ -442,7 +442,7 @@ impl<'a> BaseEntityReview<'a> {
                     self.comparer.base,
                     after_graph,
                     self.head_pin,
-                    self.comparer.signature_policy,
+                    self.comparer.after.signature_policy(),
                     out,
                 );
             }
@@ -957,7 +957,7 @@ impl CodeDriftComparer<'_> {
                 evidence.base,
                 self.after.graph(),
                 head_pin,
-                self.signature_policy,
+                self.after.signature_policy(),
                 &mut result,
             );
         // The base projection and changed lines can identify the same signature.

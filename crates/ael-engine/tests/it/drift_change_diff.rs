@@ -2712,14 +2712,29 @@ fn pins_without_signature_text_still_verify_and_stay_unexplained() {
     assert_eq!(message.lines().count(), 1, "{message}");
 }
 
-#[test]
-fn compatible_policy_warns_on_compatible_changes_and_fails_breaking_and_unclassified() {
-    let mut fixture = python_signature_fixture("load", LOAD_BEFORE);
+fn only_check_diag(
+    diags: &[ael_model::AgentDiagnostic],
+    rule: Rule,
+) -> &ael_model::AgentDiagnostic {
+    let findings: Vec<_> = diags.iter().filter(|d| d.rule == rule).collect();
+    let [finding] = findings.as_slice() else {
+        panic!("expected one {rule:?} diagnostic, got: {diags:?}");
+    };
+    finding
+}
+
+fn enable_compatible_policy(fixture: &mut DriftFixture) {
     let kcl_mod = fixture.repo.path(".ael/kcl.mod");
     let mut manifest = fs::read_to_string(&kcl_mod).unwrap();
     manifest.push_str("\n[ael]\nsignature_policy = \"compatible\"\n");
     fs::write(&kcl_mod, manifest).unwrap();
     fixture.commit("enable compatible signature policy");
+}
+
+#[test]
+fn compatible_policy_warns_on_compatible_changes_and_fails_breaking() {
+    let mut fixture = python_signature_fixture("load", LOAD_BEFORE);
+    enable_compatible_policy(&mut fixture);
     let base = GitRev::head();
 
     // Compatible change: passes check (warning) and diff (warning).
@@ -2729,7 +2744,7 @@ fn compatible_policy_warns_on_compatible_changes_and_fails_breaking_and_unclassi
     );
     let check_compat = fixture.check(&CheckOptions::default());
     assert!(check_compat.passed(), "{:?}", check_compat.diagnostics());
-    let check_diag = only_owned(check_compat.diagnostics(), Rule::DriftSignatureChanged);
+    let check_diag = only_check_diag(check_compat.diagnostics(), Rule::DriftSignatureChanged);
     assert_eq!(check_diag.severity, Severity::Warning);
     let diff_compat = fixture.diff(&base);
     let diff_diag = only_owned(&diff_compat.drift_findings, Rule::DriftSignatureChanged);
@@ -2739,22 +2754,21 @@ fn compatible_policy_warns_on_compatible_changes_and_fails_breaking_and_unclassi
     fixture.write("pkg/loading.py", LOAD_AFTER);
     let check_breaking = fixture.check(&CheckOptions::default());
     assert!(!check_breaking.passed());
-    let breaking_diag = only_owned(check_breaking.diagnostics(), Rule::DriftSignatureChanged);
+    let breaking_diag = only_check_diag(check_breaking.diagnostics(), Rule::DriftSignatureChanged);
     assert_eq!(breaking_diag.severity, Severity::Error);
     let diff_breaking = fixture.diff(&base);
     let diff_breaking_diag = only_owned(&diff_breaking.drift_findings, Rule::DriftSignatureChanged);
     assert_eq!(diff_breaking_diag.severity, Severity::Error);
+}
 
-    // Unclassified change (class header): still fails as an error.
-    let mut class_fixture = python_signature_fixture("Loader", "class Loader(Base):\n    pass\n");
-    let class_kcl_mod = class_fixture.repo.path(".ael/kcl.mod");
-    let mut class_manifest = fs::read_to_string(&class_kcl_mod).unwrap();
-    class_manifest.push_str("\n[ael]\nsignature_policy = \"compatible\"\n");
-    fs::write(&class_kcl_mod, class_manifest).unwrap();
-    class_fixture.commit("enable compatible signature policy");
-    class_fixture.write("pkg/loading.py", "class Loader(Other):\n    pass\n");
-    let class_check = class_fixture.check(&CheckOptions::default());
-    assert!(!class_check.passed());
-    let class_diag = only_owned(class_check.diagnostics(), Rule::DriftSignatureChanged);
-    assert_eq!(class_diag.severity, Severity::Error);
+#[test]
+fn compatible_policy_still_fails_on_unclassified_class_header_change() {
+    let mut fixture = python_signature_fixture("Loader", "class Loader(Base):\n    pass\n");
+    enable_compatible_policy(&mut fixture);
+    fixture.write("pkg/loading.py", "class Loader(Other):\n    pass\n");
+
+    let check = fixture.check(&CheckOptions::default());
+    assert!(!check.passed());
+    let diag = only_check_diag(check.diagnostics(), Rule::DriftSignatureChanged);
+    assert_eq!(diag.severity, Severity::Error);
 }

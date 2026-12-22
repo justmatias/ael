@@ -400,7 +400,8 @@ impl Engine {
         };
 
         let repo_root = &self.config.repo_root;
-        let bound = BoundWorkspace::for_check(repo_root, &ws.graph, index, ownership, snapshot);
+        let bound = BoundWorkspace::for_check(repo_root, &ws.graph, index, ownership, snapshot)
+            .with_signature_policy(ws.settings.signature_policy);
         let coverage = bound.coverage();
         let (resolved_verifiers, total_verifiers) = bound.verifier_counts();
 
@@ -467,7 +468,6 @@ impl Engine {
                 &base,
                 &config.exclude,
                 pins,
-                ws.settings.signature_policy,
                 resolved_verifiers == total_verifiers,
                 Some(clean_sources),
             );
@@ -868,7 +868,8 @@ impl Engine {
                 after_index,
                 self.live.snapshot(),
             ),
-        };
+        }
+        .with_signature_policy(ws_b.settings.signature_policy);
         let trusted_index = trusted_config.as_ref().map_or(before_index, |config| {
             self.git_cache
                 .index(&base_oid, config)
@@ -882,7 +883,6 @@ impl Engine {
             pins,
             trusted_index,
         )
-        .with_signature_policy(ws_b.settings.signature_policy)
         .diff_revisions_detailed(&ws_a.graph, &head_config.exclude, &pinned_head)
         .map_err(EngineError::Git)?
         .finish(&before_bound, &after_bound, &head_config)?;
@@ -1275,9 +1275,7 @@ impl Engine {
             let existing = prior.ok_or_else(|| {
                 EngineError::InvalidInput("cannot migrate missing `.ael/ael.pins`".into())
             })?;
-            let diagnostics = bound
-                .verify_pins(existing, ael_model::SignaturePolicy::Exact)
-                .diagnostics;
+            let diagnostics = bound.verify_pins(existing).diagnostics;
             if !diagnostics.is_empty() {
                 return Err(stale_pins(diagnostics.into_iter().map(|d| d.message)));
             }
