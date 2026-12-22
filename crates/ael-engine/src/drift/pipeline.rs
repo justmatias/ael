@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use ael_ast::signature_compat::{Compatibility, SignatureCompat};
+use ael_ast::signature_compat::{CompatClass, SignatureCompat};
 use ael_ast::{IgnoreFilter, LabelSpan, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedSignature, Rule,
@@ -447,7 +447,7 @@ pub(crate) const fn signature_drift_severity(
 ) -> Severity {
     match (policy, compat) {
         (SignaturePolicy::Compatible, Some(compat))
-            if matches!(compat.class, Compatibility::Compatible) =>
+            if matches!(compat.class, CompatClass::Compatible) =>
         {
             Severity::Warning
         }
